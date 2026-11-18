@@ -74,7 +74,7 @@ MASTER_PORT="${MASTER_PORT:-29501}"
 # 数据根目录兼容：优先 .datasets/intraoral，找不到（挂载点缺失 / 符号链接失效）时
 # 回退到 .datasets/intraoral1。显式设置 DATA_ROOT / SPLIT_JSON 时以环境变量为准，不回退。
 resolve_dental_path() {
-    # $1 = 相对 .datasets 层名的后缀（"" 或 "/train_test_seed0_test0p2.json"）
+    # $1 = 相对 .datasets 层名的后缀（"" 或 "/train_test_seed0_test0p2_no_odontify.json"）
     for ROOT_NAME in intraoral intraoral1; do
         if [ -e "${WORKSPACE_ROOT}/.datasets/${ROOT_NAME}$1" ]; then
             printf '%s\n' "${WORKSPACE_ROOT}/.datasets/${ROOT_NAME}$1"
@@ -85,10 +85,10 @@ resolve_dental_path() {
 }
 
 DATA_ROOT="${DATA_ROOT:-$(resolve_dental_path "")}"
-SPLIT_JSON="${SPLIT_JSON:-$(resolve_dental_path "/train_test_seed0_test0p2.json")}"
+SPLIT_JSON="${SPLIT_JSON:-$(resolve_dental_path "/train_test_seed0_test0p2_no_odontify.json")}"
 # 输出目录：vits14 用独立目录，既与 224 的旧产物隔离，也不覆盖 vitb14 训练产物
 # exp/dino_dental_448（后者是 compare/ 三份 manifest 的引用对象）。
-OUTPUT_DIR="${OUTPUT_DIR:-${DINO_ROOT}/exp/dino_dental_small_448}"
+OUTPUT_DIR="${OUTPUT_DIR:-${DINO_ROOT}/exp/dino_dental_small_448_no_odontify}"
 # 初始化权重：官方 vits14（ViT-Small，plain state_dict；对应 config 的 student.arch=vit_small）
 INIT_CKPT="${INIT_CKPT:-${WORKSPACE_ROOT}/.checkpoints/intraoral/dinov2_vits14_pretrain.pth}"
 # 448 下 global crop 为 32x32 tokens（224 时 16x16），attention 开销约 16 倍，batch 调小

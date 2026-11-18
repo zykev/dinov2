@@ -74,7 +74,7 @@ ibot:
 # 数据与训练（计划 §9.5.2 第 4 条）
 train:
   batch_size_per_gpu: 16  # 脚本 train_dental.sh 会按 BATCH_SIZE_PER_GPU 注入覆盖；24GB 卡 vit_small+8 局部 crop 可承受 16
-  dataset_path: "DentalSSLData:root=.datasets/intraoral:split_json=.datasets/intraoral/train_test_seed0_test0p2.json:split=TRAIN:categories=full,tooth,sextant,group"
+  dataset_path: "DentalSSLData:root=.datasets/intraoral:split_json=.datasets/intraoral/train_test_seed0_test0p2_no_odontify.json:split=TRAIN:categories=full,tooth,sextant,group"
   output_dir: exp/dino_dental_small_448  # 实际由 train_dental.sh 的 --output-dir 覆盖；此处仅为直接 python -m dinov2.train 时的参考
   saveckp_freq: 20
   seed: 0
