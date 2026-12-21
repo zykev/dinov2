@@ -9,22 +9,23 @@ set -e
 # 用法（先 conda activate intraoral；从任意目录运行也可，路径自动解析）:
 #   ./scripts/dental/train_dental_no_odontify.sh
 #   ./scripts/dental/train_dental_no_odontify.sh --no-resume
-#   EPOCHS=80 ./scripts/dental/train_dental_no_odontify.sh   # 改总训练轮数（默认 50）
+#   EPOCHS=80 ./scripts/dental/train_dental_no_odontify.sh   # 改总训练轮数（默认 40）
 #   ./scripts/dental/train_dental_no_odontify.sh train.OFFICIAL_EPOCH_LENGTH=500   # 透传其他 config 参数
 #
 # 可覆盖环境变量:
 #   GPUS        默认 6 卡 GPU 2-7（分隔符空格 / 逗号 / 分号都接受，元素可带 cuda: 前缀）
 #               GPUS="2 3" / GPUS="2,3" / GPUS="cuda:2 cuda:3" 三者等价
 #   DATA_ROOT   默认 <root>/.datasets/intraoral（挂载点缺失时回退 intraoral1）
-#   SPLIT_JSON  默认 .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json
-#   OUTPUT_DIR  默认 baselines/dinov2/exp/dino_dental_small_448_no_odontify
+#   SPLIT_JSON  默认 .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json
+#   OUTPUT_DIR  默认 baselines/dinov2/exp/dino_dental_small_448_own_aidc_metadent
 #   INIT_CKPT   默认 .checkpoints/intraoral/dinov2_vits14_pretrain.pth
 #   TRAIN_RECORDS    默认由 count_train_records.py 从当前 split 现算（失败回退 68606）
 #   MASTER_PORT      默认 29534（torchrun 默认 29500 常被其它任务占用）
 #   BATCH_SIZE_PER_GPU  默认 8
 #   GLOBAL_CROPS_SIZE   默认 448
 #   LOCAL_CROPS_SIZE    默认 98
-#   EPOCHS           默认 50（注入 optim.epochs，覆盖 config dental_vits14.yaml 的 200）
+#   EPOCHS           默认 40（注入 optim.epochs，配合 WARMUP_EPOCHS=4 同步覆盖 warmup）
+#   WARMUP_EPOCHS    默认 4（注入 optim.warmup_epochs 与 teacher.warmup_teacher_temp_epochs）
 #
 # 注意:
 #   - 骨架：官方 vits14 = ViT-Small（embed 384 / depth 12 / heads 6），与 config
@@ -48,7 +49,7 @@ set -e
 # 前置（一次性，约 40s；已存在则不会覆盖）:
 #   python datasets/split.py --data_root .datasets/intraoral --exclude_dirs odontify \
 #       --seed 0 --test_ratio 0.2 \
-#       --split_json .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json
+#       --split_json .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json
 #   预期: sample_ids_total=2909 / annotation_json_total=11642 / annotation_json_excluded=891
 #         train 2327 case (9317 json) / test 582 case (2325 json)
 
@@ -98,7 +99,7 @@ MASTER_PORT="${MASTER_PORT:-29534}"
 # 数据根目录兼容：优先 .datasets/intraoral，找不到（挂载点缺失 / 符号链接失效）时
 # 回退到 .datasets/intraoral1。显式设置 DATA_ROOT / SPLIT_JSON 时以环境变量为准，不回退。
 resolve_dental_path() {
-    # $1 = 相对 .datasets 层名的后缀（"" 或 "/train_test_seed0_test0p2_no_odontify.json"）
+    # $1 = 相对 .datasets 层名的后缀（"" 或 "/train_test_seed0_test0p2_own_aidc_metadent.json"）
     for ROOT_NAME in intraoral intraoral1; do
         if [ -e "${WORKSPACE_ROOT}/.datasets/${ROOT_NAME}$1" ]; then
             printf '%s\n' "${WORKSPACE_ROOT}/.datasets/${ROOT_NAME}$1"
@@ -109,26 +110,28 @@ resolve_dental_path() {
 }
 
 DATA_ROOT="${DATA_ROOT:-$(resolve_dental_path "")}"
-SPLIT_JSON="${SPLIT_JSON:-$(resolve_dental_path "/train_test_seed0_test0p2_no_odontify.json")}"
+SPLIT_JSON="${SPLIT_JSON:-$(resolve_dental_path "/train_test_seed0_test0p2_own_aidc_metadent.json")}"
 # 输出目录：no-odontify 用独立目录，既不与常规 split 的 vits14 产物互相覆盖，
 # 也不覆盖 vitb14 产物 exp/dino_dental_448（后者是 compare/ 三份 manifest 的引用对象）。
 # 注意 init_checkpoint_wrapped.pth（pos_embed 插值 sidecar）也随 OUTPUT_DIR 走，新目录会重新生成一份。
-OUTPUT_DIR="${OUTPUT_DIR:-${DINO_ROOT}/exp/dino_dental_small_448_no_odontify}"
+OUTPUT_DIR="${OUTPUT_DIR:-${DINO_ROOT}/exp/dino_dental_small_448_own_aidc_metadent}"
 # 初始化权重：官方 vits14（ViT-Small，plain state_dict；对应 config 的 student.arch=vit_small）
 INIT_CKPT="${INIT_CKPT:-${WORKSPACE_ROOT}/.checkpoints/intraoral/dinov2_vits14_pretrain.pth}"
 # 448 下 global crop 为 32x32 tokens（224 时 16x16），attention 开销约 16 倍，batch 调小
 BATCH_SIZE_PER_GPU="${BATCH_SIZE_PER_GPU:-8}"
 GLOBAL_CROPS_SIZE="${GLOBAL_CROPS_SIZE:-448}"
-# 总训练轮数：注入 optim.epochs 覆盖 config dental_vits14.yaml 里的 200
-# （由 100 减半为 50，与 mae / swin-mae / simclrv2 脚本保持一致）
-EPOCHS="${EPOCHS:-50}"
+# 总训练轮数与 warmup：新 split 展开约 341k records（约旧 split 的 1.6x），
+# 40 epochs 略高于旧 split 50 epochs 的有效步数；同步将 warmup 设为 4 epochs（10%），
+# 修复旧配置沿用 200-epoch 默认 warmup_epochs=20 导致 40% 步数都在 warmup 的问题。
+EPOCHS="${EPOCHS:-40}"
+WARMUP_EPOCHS="${WARMUP_EPOCHS:-4}"
 
 if [ ! -e "${SPLIT_JSON}" ]; then
     echo "[train_dental_no_odontify] ERROR: split 不存在: ${SPLIT_JSON}" >&2
     echo "  先生成（一次性，约 40s）:" >&2
     echo "    python datasets/split.py --data_root .datasets/intraoral --exclude_dirs odontify \\" >&2
     echo "        --seed 0 --test_ratio 0.2 \\" >&2
-    echo "        --split_json .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json" >&2
+    echo "        --split_json .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json" >&2
     exit 1
 fi
 
@@ -177,7 +180,7 @@ EXTRA_ARGS="$@"
 
 cd "${DINO_ROOT}"
 echo "[train_dental_no_odontify] GPUS=${CUDA_VISIBLE_DEVICES} NUM_GPUS=${NUM_GPUS} MASTER_PORT=${MASTER_PORT}"
-echo "[train_dental_no_odontify] OUTPUT_DIR=${OUTPUT_DIR} EPOCHS=${EPOCHS} OFFICIAL_EPOCH_LENGTH=${OFFICIAL_EPOCH_LENGTH}"
+echo "[train_dental_no_odontify] OUTPUT_DIR=${OUTPUT_DIR} EPOCHS=${EPOCHS} WARMUP_EPOCHS=${WARMUP_EPOCHS} OFFICIAL_EPOCH_LENGTH=${OFFICIAL_EPOCH_LENGTH}"
 
 PYTHONPATH=. torchrun --nproc_per_node="${NUM_GPUS}" --master_port="${MASTER_PORT}" \
     dinov2/train/train.py \
@@ -187,5 +190,7 @@ PYTHONPATH=. torchrun --nproc_per_node="${NUM_GPUS}" --master_port="${MASTER_POR
     train.batch_size_per_gpu="${BATCH_SIZE_PER_GPU}" \
     train.OFFICIAL_EPOCH_LENGTH="${OFFICIAL_EPOCH_LENGTH}" \
     optim.epochs="${EPOCHS}" \
+    optim.warmup_epochs="${WARMUP_EPOCHS}" \
+    teacher.warmup_teacher_temp_epochs="${WARMUP_EPOCHS}" \
     ${PRETRAINED_OPTS} \
     ${EXTRA_ARGS}

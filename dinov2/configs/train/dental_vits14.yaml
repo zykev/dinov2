@@ -50,7 +50,7 @@ teacher:
   final_momentum_teacher: 1
   warmup_teacher_temp: 0.04
   teacher_temp: 0.07
-  warmup_teacher_temp_epochs: 20
+  warmup_teacher_temp_epochs: 4
 
 # DINO / iBOT 头
 dino:
@@ -74,9 +74,9 @@ ibot:
 # 数据与训练（计划 §9.5.2 第 4 条）
 train:
   batch_size_per_gpu: 16  # 脚本 train_dental.sh 会按 BATCH_SIZE_PER_GPU 注入覆盖；24GB 卡 vit_small+8 局部 crop 可承受 16
-  dataset_path: "DentalSSLData:root=.datasets/intraoral:split_json=.datasets/intraoral/train_test_seed0_test0p2_no_odontify.json:split=TRAIN:categories=full,tooth,sextant,group"
-  output_dir: exp/dino_dental_small_448  # 实际由 train_dental.sh 的 --output-dir 覆盖；此处仅为直接 python -m dinov2.train 时的参考
-  saveckp_freq: 20
+  dataset_path: "DentalSSLData:root=.datasets/intraoral:split_json=.datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json:split=TRAIN:categories=full,tooth,sextant,group"
+  output_dir: exp/dino_dental_small_448_own_aidc_metadent  # 实际由 train_dental.sh 的 --output-dir 覆盖；此处仅为直接 python -m dinov2.train 时的参考
+  saveckp_freq: 10
   seed: 0
   num_workers: 10
   OFFICIAL_EPOCH_LENGTH: 714  # 历史「仅自有采集者」split: 68606 / (16 per GPU * 6 GPU)。
@@ -89,12 +89,12 @@ train:
 
 # 优化器与调度（有效 batch = 16/卡 * 6 卡 = 96，sqrt_wrt_1024 自动缩放）
 optim:
-  epochs: 200
+  epochs: 40
   weight_decay: 0.04
   weight_decay_end: 0.2
   base_lr: 1.0e-04  # 基准 lr(@batch 1024)；实际 lr = 1e-4 * sqrt(96/1024) ≈ 3.1e-5，继续预训练温和学习率
   lr: 0
-  warmup_epochs: 20
+  warmup_epochs: 4
   min_lr: 1.0e-06
   clip_grad: 3.0
   freeze_last_layer_epochs: 1
@@ -115,7 +115,7 @@ crops:
 
 # teacher checkpoint 保存周期（12500 iters ≈ 35 epochs @357iters/epoch）
 evaluation:
-  eval_period_iterations: 12500
+  eval_period_iterations: 20000
 
 # 恢复：train.py 默认 resume=True（FSDPCheckpointer 从 output_dir 自动检测），
 # 首轮无 checkpoint 时从头开始；需要强制从头时传 --no-resume。

@@ -19,7 +19,7 @@ can never drift from what the dataloader iterates over.
 Usage:
     python scripts/dental/count_train_records.py \
         --root .datasets/intraoral \
-        --split_json .datasets/intraoral/train_test_seed0_test0p2_no_odontify.json \
+        --split_json .datasets/intraoral/train_test_seed0_test0p2_own_aidc_metadent.json \
         [--split train] [--categories full,tooth,sextant,group]
 """
 from __future__ import annotations
